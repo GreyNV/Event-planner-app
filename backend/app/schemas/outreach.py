@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from uuid import UUID
+from decimal import Decimal
 from datetime import datetime
 
 
@@ -30,6 +31,42 @@ class OutreachRequestOut(BaseModel):
 
 class AddVendorToEventRequest(BaseModel):
     vendor_id: UUID
+
+
+# ── Thread view schemas ───────────────────────────────────────────────────────
+
+class ParsedSummary(BaseModel):
+    """The Claude-extracted fields shown alongside the raw vendor reply."""
+    is_available: bool | None
+    quoted_price: Decimal | None
+    price_type: str | None        # per_head | flat | hourly | range
+    price_min: Decimal | None
+    price_max: Decimal | None
+    conditions: str | None
+    vendor_notes: str | None
+    parse_confidence: str | None  # high | medium | low
+    needs_human_review: bool
+
+
+class ThreadEvent(BaseModel):
+    """A single message in an outreach thread, normalised across all sources.
+
+    type values:
+      'outreach_sent' — the initial email composed by Claude and sent by the organiser
+      'follow_up'     — a follow-up email sent by the organiser
+      'vendor_reply'  — an inbound email from the vendor, parsed by Claude
+
+    Fields present per type:
+      outreach_sent  → at, from_email, subject, body
+      follow_up      → at, subject, body  (from_email omitted — sender is the organiser)
+      vendor_reply   → at, from_email, body, parsed
+    """
+    type: str
+    at: datetime
+    from_email: str | None = None
+    subject: str | None = None
+    body: str | None = None
+    parsed: ParsedSummary | None = None  # vendor_reply only
 
 
 class SelectionCreate(BaseModel):

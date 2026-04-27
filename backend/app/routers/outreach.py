@@ -10,10 +10,13 @@ from app.models.client import Client
 from app.models.vendor import Vendor
 from app.models.outreach import OutreachRequest
 from app.models.user import User
+from app.models.vendor_response import VendorResponse
 from app.schemas.outreach import (
     OutreachComposeRequest,
     OutreachSendRequest,
     OutreachRequestOut,
+    ThreadEvent,
+    ParsedSummary,
 )
 from app.services.claude_service import compose_outreach_email
 from app.services.sendgrid_service import send_outreach_email, send_follow_up_email
@@ -210,3 +213,79 @@ async def get_outreach(
     current_user: User = Depends(require_organiser),
 ):
     return await _load_owned_outreach(outreach_id, current_user, db)
+
+
+@router.get("/{outreach_id}/thread", response_model=list[ThreadEvent])
+async def get_thread(
+    outreach_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_organiser),
+):
+    """Return the full email thread for a single outreach request in
+    chronological order.
+
+    Sources combined into the timeline:
+      - outreach_requests.email_body / email_sent_at  → 'outreach_sent'
+      - outreach_requests.follow_up_bodies[]           → 'follow_up'
+      - vendor_responses (all for this outreach)       → 'vendor_reply'
+
+    Each event carries only the fields relevant to its type; see ThreadEvent
+    for the full field map. Events are sorted ascending by 'at'.
+    """
+    outreach = await _load_owned_outreach(outreach_id, current_user, db)
+
+    events: list[ThreadEvent] = []
+
+    # ── 1. Initial outreach email ─────────────────────────────────────────────
+    if outreach.email_sent_at:
+        events.append(ThreadEvent(
+            type="outreach_sent",
+            at=outreach.email_sent_at,
+            from_email=current_user.email,
+            subject=outreach.email_subject,
+            body=outreach.email_body,
+        ))
+
+    # ── 2. Follow-up emails (stored as JSONB array) ───────────────────────────
+    for fu in outreach.follow_up_bodies or []:
+        try:
+            sent_at = datetime.fromisoformat(fu["sent_at"])
+        except (KeyError, ValueError):
+            continue  # skip malformed entries rather than crash
+        events.append(ThreadEvent(
+            type="follow_up",
+            at=sent_at,
+            subject=fu.get("subject"),
+            body=fu.get("body"),
+        ))
+
+    # ── 3. Vendor replies ─────────────────────────────────────────────────────
+    responses_result = await db.execute(
+        select(VendorResponse)
+        .where(VendorResponse.outreach_request_id == outreach.id)
+        .order_by(VendorResponse.received_at.asc())
+    )
+    for resp in responses_result.scalars().all():
+        parsed = ParsedSummary(
+            is_available=resp.is_available,
+            quoted_price=resp.quoted_price,
+            price_type=resp.price_type,
+            price_min=resp.price_min,
+            price_max=resp.price_max,
+            conditions=resp.conditions,
+            vendor_notes=resp.vendor_notes,
+            parse_confidence=resp.parse_confidence,
+            needs_human_review=resp.needs_human_review,
+        )
+        events.append(ThreadEvent(
+            type="vendor_reply",
+            at=resp.received_at,
+            from_email=resp.from_email,
+            body=resp.raw_email_body,
+            parsed=parsed,
+        ))
+
+    # ── Sort all events chronologically ──────────────────────────────────────
+    events.sort(key=lambda e: e.at)
+
+    return events
