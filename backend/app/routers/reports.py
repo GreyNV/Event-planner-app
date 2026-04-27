@@ -8,9 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from jinja2 import Environment, FileSystemLoader
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import require_organiser, assert_owns_event
 from app.core.config import settings
 from app.models.event import Event
 from app.models.client import Client
@@ -30,15 +29,9 @@ os.makedirs(REPORTS_DIR, exist_ok=True)
 async def generate_report(
     event_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    # Load event
-    event_result = await db.execute(
-        select(Event).where(Event.id == event_id, Event.user_id == current_user.id)
-    )
-    event = event_result.scalar_one_or_none()
-    if not event:
-        raise HTTPException(status_code=404, detail="Event not found")
+    event = await assert_owns_event(event_id, current_user, db)
 
     client_result = await db.execute(select(Client).where(Client.id == event.client_id))
     client = client_result.scalar_one_or_none()
@@ -53,7 +46,6 @@ async def generate_report(
     )
     selections = selections_result.scalars().all()
 
-    # Build report data dict
     report_data = {
         "event": {
             "name": event.name,
@@ -83,10 +75,8 @@ async def generate_report(
         ],
     }
 
-    # Generate narrative via Claude
     narrative = generate_report_narrative(report_data)
 
-    # Generate PDF using WeasyPrint + Jinja2
     try:
         from weasyprint import HTML
 
@@ -119,11 +109,9 @@ async def generate_report(
         pdf_url = f"{settings.REPORT_BASE_URL}/reports/share/{share_token}"
 
     except ImportError:
-        # WeasyPrint not available — store narrative only
         share_token = secrets.token_urlsafe(32)
         pdf_url = None
 
-    # Store report record
     report = ClientReport(
         event_id=event_id,
         user_id=current_user.id,
@@ -146,20 +134,29 @@ async def generate_report(
 async def get_report(
     report_id: str,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
     result = await db.execute(select(ClientReport).where(ClientReport.id == report_id))
     report = result.scalar_one_or_none()
+
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
+
+    # Admins see any report; organisers see only their own
+    if current_user.role != "admin" and str(report.user_id) != str(current_user.id):
+        raise HTTPException(status_code=404, detail="Report not found")
+
     return report
 
 
 @router.get("/share/{token}")
 async def share_report(token: str, db: AsyncSession = Depends(get_db)):
-    """Public endpoint — no auth required."""
+    """Public endpoint — no auth required. Used by the client portal and share links."""
     result = await db.execute(
-        select(ClientReport).where(ClientReport.share_token == token, ClientReport.is_active == True)
+        select(ClientReport).where(
+            ClientReport.share_token == token,
+            ClientReport.is_active == True,
+        )
     )
     report = result.scalar_one_or_none()
     if not report:
@@ -169,6 +166,10 @@ async def share_report(token: str, db: AsyncSession = Depends(get_db)):
 
     pdf_path = os.path.join(REPORTS_DIR, f"{token}.pdf")
     if os.path.exists(pdf_path):
-        return FileResponse(pdf_path, media_type="application/pdf", filename="wedding-vendor-report.pdf")
+        return FileResponse(
+            pdf_path,
+            media_type="application/pdf",
+            filename="wedding-vendor-report.pdf",
+        )
 
     return {"report_id": str(report.id), "message": "PDF not yet generated"}

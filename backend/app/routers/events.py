@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import require_organiser, assert_owns_event
 from app.models.event import Event
 from app.models.outreach import OutreachRequest
 from app.models.vendor_response import VendorResponse
@@ -17,9 +17,12 @@ router = APIRouter(prefix="/events", tags=["events"])
 async def list_events(
     status: str | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    q = select(Event).where(Event.user_id == current_user.id)
+    q = select(Event)
+    # Admins see all events; organisers see only their own
+    if current_user.role != "admin":
+        q = q.where(Event.user_id == current_user.id)
     if status:
         q = q.where(Event.status == status)
     q = q.order_by(Event.event_date)
@@ -31,7 +34,7 @@ async def list_events(
 async def create_event(
     payload: EventCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
     event = Event(**payload.model_dump(), user_id=current_user.id)
     db.add(event)
@@ -43,15 +46,9 @@ async def create_event(
 async def get_event(
     event_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(Event).where(Event.id == event_id, Event.user_id == current_user.id)
-    )
-    event = result.scalar_one_or_none()
-    if not event:
-        raise HTTPException(status_code=404, detail="Event not found")
-    return event
+    return await assert_owns_event(event_id, current_user, db)
 
 
 @router.put("/{event_id}", response_model=EventOut)
@@ -59,14 +56,9 @@ async def update_event(
     event_id: str,
     payload: EventUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(Event).where(Event.id == event_id, Event.user_id == current_user.id)
-    )
-    event = result.scalar_one_or_none()
-    if not event:
-        raise HTTPException(status_code=404, detail="Event not found")
+    event = await assert_owns_event(event_id, current_user, db)
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(event, field, value)
     return event
@@ -76,14 +68,9 @@ async def update_event(
 async def delete_event(
     event_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(Event).where(Event.id == event_id, Event.user_id == current_user.id)
-    )
-    event = result.scalar_one_or_none()
-    if not event:
-        raise HTTPException(status_code=404, detail="Event not found")
+    event = await assert_owns_event(event_id, current_user, db)
     await db.delete(event)
 
 
@@ -91,22 +78,15 @@ async def delete_event(
 async def event_dashboard(
     event_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(Event).where(Event.id == event_id, Event.user_id == current_user.id)
-    )
-    event = result.scalar_one_or_none()
-    if not event:
-        raise HTTPException(status_code=404, detail="Event not found")
+    event = await assert_owns_event(event_id, current_user, db)
 
-    # Outreach summary
     outreach_result = await db.execute(
         select(OutreachRequest).where(OutreachRequest.event_id == event_id)
     )
     outreach = outreach_result.scalars().all()
 
-    # Response summary
     response_result = await db.execute(
         select(VendorResponse).where(VendorResponse.event_id == event_id)
     )
@@ -130,8 +110,9 @@ async def event_dashboard(
 async def list_event_vendors(
     event_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
+    await assert_owns_event(event_id, current_user, db)
     result = await db.execute(
         select(OutreachRequest).where(OutreachRequest.event_id == event_id)
     )
@@ -143,8 +124,9 @@ async def add_vendor_to_event(
     event_id: str,
     payload: AddVendorToEventRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
+    await assert_owns_event(event_id, current_user, db)
     outreach = OutreachRequest(event_id=event_id, vendor_id=payload.vendor_id)
     db.add(outreach)
     await db.flush()
