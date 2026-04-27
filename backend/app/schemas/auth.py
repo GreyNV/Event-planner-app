@@ -28,6 +28,8 @@ class UserOut(BaseModel):
     email: str
     full_name: str
     phone: str | None
+    role: str           # 'admin' | 'organiser' | 'client'
+    account_status: str  # 'pending_approval' | 'active' | 'deactivated'
 
     class Config:
         from_attributes = True
