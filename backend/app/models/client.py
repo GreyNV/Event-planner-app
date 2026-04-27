@@ -12,6 +12,10 @@ class Client(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
+    # Client-portal login link: set to a client-role User's id to grant portal access (added migration 002)
+    portal_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
     # Couple details
     chosson_name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -39,5 +43,7 @@ class Client(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
-    user = relationship("User", back_populates="clients")
+    user = relationship("User", back_populates="clients", foreign_keys=[user_id])
+    # The client-role user account linked for portal access (optional)
+    portal_user = relationship("User", foreign_keys=[portal_user_id])
     events = relationship("Event", back_populates="client", cascade="all, delete-orphan")

@@ -55,6 +55,10 @@ class Vendor(Base):
 
     notes: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Scraper metadata (added migration 002)
+    # source: 'google_places' | 'yelp' | 'theknot' | 'weddingwire' | 'jewish_dir' | 'manual'
+    source: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    scrape_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
