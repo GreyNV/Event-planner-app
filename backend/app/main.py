@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.routers import auth, clients, events, vendors, categories, outreach, webhook, responses, selections, reports
+from app.routers import auth, clients, events, vendors, categories, outreach, webhook, responses, selections, reports, admin, client_portal
 
 app = FastAPI(
     title="Jewish Wedding Vendor Platform",
@@ -30,6 +30,8 @@ app.include_router(webhook.router, prefix=API_PREFIX)
 app.include_router(responses.router, prefix=API_PREFIX)
 app.include_router(selections.router, prefix=API_PREFIX)
 app.include_router(reports.router, prefix=API_PREFIX)
+app.include_router(admin.router, prefix=API_PREFIX)
+app.include_router(client_portal.router, prefix=API_PREFIX)
 
 
 @app.get("/health")

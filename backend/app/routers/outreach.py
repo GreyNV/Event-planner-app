@@ -1,19 +1,22 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import require_organiser, assert_owns_event
 from app.models.event import Event
 from app.models.client import Client
 from app.models.vendor import Vendor
 from app.models.outreach import OutreachRequest
 from app.models.user import User
+from app.models.vendor_response import VendorResponse
 from app.schemas.outreach import (
     OutreachComposeRequest,
     OutreachSendRequest,
     OutreachRequestOut,
+    ThreadEvent,
+    ParsedSummary,
 )
 from app.services.claude_service import compose_outreach_email
 from app.services.sendgrid_service import send_outreach_email, send_follow_up_email
@@ -21,23 +24,36 @@ from app.services.sendgrid_service import send_outreach_email, send_follow_up_em
 router = APIRouter(prefix="/outreach", tags=["outreach"])
 
 
+# ── Helper ────────────────────────────────────────────────────────────────────
+
+async def _load_owned_outreach(outreach_id: str, user: User, db: AsyncSession) -> OutreachRequest:
+    """Load an OutreachRequest and verify the requesting user owns its event.
+    Raises 404 if not found or not owned (never 403 — don't leak record existence).
+    """
+    result = await db.execute(
+        select(OutreachRequest)
+        .options(selectinload(OutreachRequest.vendor))
+        .where(OutreachRequest.id == outreach_id)
+    )
+    outreach = result.scalar_one_or_none()
+    if not outreach:
+        raise HTTPException(status_code=404, detail="Outreach request not found")
+
+    # Walk up to event to enforce ownership
+    await assert_owns_event(str(outreach.event_id), user, db)
+    return outreach
+
+
+# ── Routes ────────────────────────────────────────────────────────────────────
+
 @router.post("/compose")
 async def compose_outreach(
     payload: OutreachComposeRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    """
-    Step 1 of the outreach agent: compose draft emails using Claude.
-    Creates OutreachRequest rows with status 'pending' and the draft email body.
-    """
-    # Load event + client
-    event_result = await db.execute(
-        select(Event).where(Event.id == payload.event_id, Event.user_id == current_user.id)
-    )
-    event = event_result.scalar_one_or_none()
-    if not event:
-        raise HTTPException(status_code=404, detail="Event not found")
+    """Step 1: compose draft emails via Claude for the selected vendors."""
+    event = await assert_owns_event(str(payload.event_id), current_user, db)
 
     client_result = await db.execute(select(Client).where(Client.id == event.client_id))
     client = client_result.scalar_one_or_none()
@@ -98,18 +114,13 @@ async def compose_outreach(
 async def send_outreach(
     payload: OutreachSendRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    """Send approved outreach emails via SendGrid."""
+    """Send approved outreach emails via SendGrid (batch)."""
     sent = []
     for req_id in payload.outreach_request_ids:
-        result = await db.execute(
-            select(OutreachRequest)
-            .options(selectinload(OutreachRequest.vendor))
-            .where(OutreachRequest.id == req_id)
-        )
-        outreach = result.scalar_one_or_none()
-        if not outreach or outreach.status != "pending":
+        outreach = await _load_owned_outreach(req_id, current_user, db)
+        if outreach.status != "pending":
             continue
 
         msg_id = send_outreach_email(
@@ -119,7 +130,7 @@ async def send_outreach(
             body=outreach.email_body,
             outreach_request_id=str(outreach.id),
         )
-        outreach.email_sent_at = datetime.utcnow()
+        outreach.email_sent_at = datetime.now(timezone.utc)
         outreach.email_message_id = msg_id
         outreach.status = "sent"
         sent.append(str(outreach.id))
@@ -131,16 +142,9 @@ async def send_outreach(
 async def send_single_outreach(
     outreach_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(OutreachRequest)
-        .options(selectinload(OutreachRequest.vendor))
-        .where(OutreachRequest.id == outreach_id)
-    )
-    outreach = result.scalar_one_or_none()
-    if not outreach:
-        raise HTTPException(status_code=404, detail="Outreach request not found")
+    outreach = await _load_owned_outreach(outreach_id, current_user, db)
 
     msg_id = send_outreach_email(
         to_email=outreach.vendor.email,
@@ -149,7 +153,7 @@ async def send_single_outreach(
         body=outreach.email_body,
         outreach_request_id=str(outreach.id),
     )
-    outreach.email_sent_at = datetime.utcnow()
+    outreach.email_sent_at = datetime.now(timezone.utc)
     outreach.email_message_id = msg_id
     outreach.status = "sent"
     return OutreachRequestOut.model_validate(outreach)
@@ -159,17 +163,11 @@ async def send_single_outreach(
 async def send_follow_up(
     outreach_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(OutreachRequest)
-        .options(selectinload(OutreachRequest.vendor))
-        .where(OutreachRequest.id == outreach_id)
-    )
-    outreach = result.scalar_one_or_none()
-    if not outreach:
-        raise HTTPException(status_code=404, detail="Outreach request not found")
+    outreach = await _load_owned_outreach(outreach_id, current_user, db)
 
+    follow_up_subject = f"Following up — {outreach.email_subject}"
     msg_id = send_follow_up_email(
         to_email=outreach.vendor.email,
         to_name=outreach.vendor.business_name,
@@ -177,9 +175,21 @@ async def send_follow_up(
         original_body=outreach.email_body,
         outreach_request_id=str(outreach.id),
     )
-    outreach.follow_up_sent_at = datetime.utcnow()
+
+    now = datetime.now(timezone.utc)
+    outreach.follow_up_sent_at = now
     outreach.follow_up_count += 1
     outreach.status = "sent"
+
+    # Append to thread history (Phase 6 thread view reads this)
+    bodies = list(outreach.follow_up_bodies or [])
+    bodies.append({
+        "sent_at": now.isoformat(),
+        "subject": follow_up_subject,
+        "body": outreach.email_body,  # follow-up re-uses original body
+    })
+    outreach.follow_up_bodies = bodies
+
     return {"follow_up_sent": True, "message_id": msg_id}
 
 
@@ -187,8 +197,9 @@ async def send_follow_up(
 async def list_event_outreach(
     event_id: str,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
+    await assert_owns_event(event_id, current_user, db)
     result = await db.execute(
         select(OutreachRequest).where(OutreachRequest.event_id == event_id)
     )
@@ -199,12 +210,82 @@ async def list_event_outreach(
 async def get_outreach(
     outreach_id: str,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(OutreachRequest).where(OutreachRequest.id == outreach_id)
+    return await _load_owned_outreach(outreach_id, current_user, db)
+
+
+@router.get("/{outreach_id}/thread", response_model=list[ThreadEvent])
+async def get_thread(
+    outreach_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_organiser),
+):
+    """Return the full email thread for a single outreach request in
+    chronological order.
+
+    Sources combined into the timeline:
+      - outreach_requests.email_body / email_sent_at  → 'outreach_sent'
+      - outreach_requests.follow_up_bodies[]           → 'follow_up'
+      - vendor_responses (all for this outreach)       → 'vendor_reply'
+
+    Each event carries only the fields relevant to its type; see ThreadEvent
+    for the full field map. Events are sorted ascending by 'at'.
+    """
+    outreach = await _load_owned_outreach(outreach_id, current_user, db)
+
+    events: list[ThreadEvent] = []
+
+    # ── 1. Initial outreach email ─────────────────────────────────────────────
+    if outreach.email_sent_at:
+        events.append(ThreadEvent(
+            type="outreach_sent",
+            at=outreach.email_sent_at,
+            from_email=current_user.email,
+            subject=outreach.email_subject,
+            body=outreach.email_body,
+        ))
+
+    # ── 2. Follow-up emails (stored as JSONB array) ───────────────────────────
+    for fu in outreach.follow_up_bodies or []:
+        try:
+            sent_at = datetime.fromisoformat(fu["sent_at"])
+        except (KeyError, ValueError):
+            continue  # skip malformed entries rather than crash
+        events.append(ThreadEvent(
+            type="follow_up",
+            at=sent_at,
+            subject=fu.get("subject"),
+            body=fu.get("body"),
+        ))
+
+    # ── 3. Vendor replies ─────────────────────────────────────────────────────
+    responses_result = await db.execute(
+        select(VendorResponse)
+        .where(VendorResponse.outreach_request_id == outreach.id)
+        .order_by(VendorResponse.received_at.asc())
     )
-    outreach = result.scalar_one_or_none()
-    if not outreach:
-        raise HTTPException(status_code=404, detail="Not found")
-    return outreach
+    for resp in responses_result.scalars().all():
+        parsed = ParsedSummary(
+            is_available=resp.is_available,
+            quoted_price=resp.quoted_price,
+            price_type=resp.price_type,
+            price_min=resp.price_min,
+            price_max=resp.price_max,
+            conditions=resp.conditions,
+            vendor_notes=resp.vendor_notes,
+            parse_confidence=resp.parse_confidence,
+            needs_human_review=resp.needs_human_review,
+        )
+        events.append(ThreadEvent(
+            type="vendor_reply",
+            at=resp.received_at,
+            from_email=resp.from_email,
+            body=resp.raw_email_body,
+            parsed=parsed,
+        ))
+
+    # ── Sort all events chronologically ──────────────────────────────────────
+    events.sort(key=lambda e: e.at)
+
+    return events

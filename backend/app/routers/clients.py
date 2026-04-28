@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from app.core.database import get_db
-from app.core.security import get_current_user
+from app.core.security import require_organiser, assert_owns_client
 from app.models.client import Client
 from app.models.event import Event
 from app.models.user import User
@@ -18,9 +18,12 @@ async def list_clients(
     page_size: int = Query(20, ge=1, le=100),
     status: str | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    q = select(Client).where(Client.user_id == current_user.id)
+    q = select(Client)
+    # Admins see all clients; organisers see only their own
+    if current_user.role != "admin":
+        q = q.where(Client.user_id == current_user.id)
     if status:
         q = q.where(Client.status == status)
 
@@ -38,7 +41,7 @@ async def list_clients(
 async def create_client(
     payload: ClientCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
     client = Client(**payload.model_dump(), user_id=current_user.id)
     db.add(client)
@@ -50,15 +53,9 @@ async def create_client(
 async def get_client(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(Client).where(Client.id == client_id, Client.user_id == current_user.id)
-    )
-    client = result.scalar_one_or_none()
-    if not client:
-        raise HTTPException(status_code=404, detail="Client not found")
-    return client
+    return await assert_owns_client(client_id, current_user, db)
 
 
 @router.put("/{client_id}", response_model=ClientOut)
@@ -66,15 +63,9 @@ async def update_client(
     client_id: str,
     payload: ClientUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(Client).where(Client.id == client_id, Client.user_id == current_user.id)
-    )
-    client = result.scalar_one_or_none()
-    if not client:
-        raise HTTPException(status_code=404, detail="Client not found")
-
+    client = await assert_owns_client(client_id, current_user, db)
     for field, value in payload.model_dump(exclude_none=True).items():
         setattr(client, field, value)
     return client
@@ -84,14 +75,9 @@ async def update_client(
 async def delete_client(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
-    result = await db.execute(
-        select(Client).where(Client.id == client_id, Client.user_id == current_user.id)
-    )
-    client = result.scalar_one_or_none()
-    if not client:
-        raise HTTPException(status_code=404, detail="Client not found")
+    client = await assert_owns_client(client_id, current_user, db)
     client.status = "cancelled"  # soft delete
 
 
@@ -99,9 +85,11 @@ async def delete_client(
 async def list_client_events(
     client_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_organiser),
 ):
+    # Ownership check on the client first, then return its events
+    client = await assert_owns_client(client_id, current_user, db)
     result = await db.execute(
-        select(Event).where(Event.client_id == client_id, Event.user_id == current_user.id)
+        select(Event).where(Event.client_id == client.id)
     )
     return result.scalars().all()

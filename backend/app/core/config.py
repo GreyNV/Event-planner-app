@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     REPORT_BASE_URL: str = "http://localhost:8000"
 
+    # Admin seed — used only by migration 002 to create the first admin account.
+    # Set both in .env before running `alembic upgrade head` on a fresh DB.
+    ADMIN_EMAIL: str = ""
+    ADMIN_PASSWORD: str = ""
+
     class Config:
         env_file = ".env"
         extra = "ignore"

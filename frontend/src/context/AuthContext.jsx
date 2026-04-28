@@ -3,6 +3,16 @@ import { authApi } from '../api/client'
 
 const AuthContext = createContext(null)
 
+/** Decode the JWT payload and build a user info object. */
+function decodeUserFromToken(token, email) {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1]))
+    return { id: payload.sub, email, role: payload.role ?? 'organiser' }
+  } catch {
+    return { id: null, email, role: 'organiser' }
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
@@ -17,14 +27,13 @@ export function AuthProvider({ children }) {
     const { data } = await authApi.login({ email, password })
     localStorage.setItem('access_token', data.access_token)
     localStorage.setItem('refresh_token', data.refresh_token)
-    // Decode basic info from token payload (no sensitive data stored)
-    const payload = JSON.parse(atob(data.access_token.split('.')[1]))
-    const userInfo = { id: payload.sub, email }
+    const userInfo = decodeUserFromToken(data.access_token, email)
     localStorage.setItem('user', JSON.stringify(userInfo))
     setUser(userInfo)
     return data
   }, [])
 
+  /** Register only — does NOT log in. Account will be pending approval. */
   const register = useCallback(async (formData) => {
     const { data } = await authApi.register(formData)
     return data
@@ -37,8 +46,21 @@ export function AuthProvider({ children }) {
     setUser(null)
   }, [])
 
+  const isAdmin     = user?.role === 'admin'
+  const isOrganiser = user?.role === 'organiser'
+  const isClient    = user?.role === 'client'
+
   return (
-    <AuthContext.Provider value={{ user, login, register, logout, isAuthenticated: !!user }}>
+    <AuthContext.Provider value={{
+      user,
+      login,
+      register,
+      logout,
+      isAuthenticated: !!user,
+      isAdmin,
+      isOrganiser,
+      isClient,
+    }}>
       {children}
     </AuthContext.Provider>
   )

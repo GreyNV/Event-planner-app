@@ -2,23 +2,38 @@ import { Outlet, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import clsx from 'clsx'
 
-const navItems = [
-  { to: '/dashboard',      label: 'Dashboard',    icon: '🏠' },
-  { to: '/clients',        label: 'Clients',      icon: '👰' },
-  { to: '/events',         label: 'Events',       icon: '📅' },
-  { to: '/vendors',        label: 'Vendors',      icon: '🏢' },
+const organiserNav = [
+  { to: '/dashboard',      label: 'Dashboard',      icon: '🏠' },
+  { to: '/clients',        label: 'Clients',        icon: '👰' },
+  { to: '/events',         label: 'Events',         icon: '📅' },
+  { to: '/vendors',        label: 'Vendors',        icon: '🏢' },
   { to: '/vendors/import', label: 'Import Vendors', icon: '📥' },
-  { to: '/review-queue',   label: 'Review Queue', icon: '🔍' },
+  { to: '/review-queue',   label: 'Review Queue',   icon: '🔍' },
+]
+
+const adminNav = [
+  { to: '/admin',          label: 'Admin Panel',    icon: '⚙️' },
+  { to: '/vendors',        label: 'Vendors',        icon: '🏢' },
+  { to: '/vendors/import', label: 'Import Vendors', icon: '📥' },
+  { to: '/review-queue',   label: 'Review Queue',   icon: '🔍' },
+]
+
+const clientNav = [
+  { to: '/client-portal',  label: 'My Portal',      icon: '🏠' },
 ]
 
 export default function Layout() {
-  const { user, logout } = useAuth()
+  const { user, logout, isAdmin, isClient } = useAuth()
   const navigate = useNavigate()
 
   function handleLogout() {
     logout()
     navigate('/login')
   }
+
+  const navItems = isAdmin ? adminNav : isClient ? clientNav : organiserNav
+
+  const roleLabel = isAdmin ? 'Admin' : isClient ? 'Client' : 'Organiser'
 
   return (
     <div className="flex h-screen bg-gray-50">
@@ -50,6 +65,7 @@ export default function Layout() {
         </nav>
 
         <div className="p-4 border-t border-primary-800">
+          <p className="text-xs text-primary-400 mb-0.5">{roleLabel}</p>
           <p className="text-xs text-primary-300 mb-2 truncate">{user?.email}</p>
           <button
             onClick={handleLogout}
