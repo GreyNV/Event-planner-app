@@ -10,26 +10,20 @@
 
 ## Auth Layer (`backend/app/core/security.py`)
 
-### Current state (pre-Phase 2)
 ```python
 hash_password(password)            → str
 verify_password(plain, hashed)     → bool
-create_access_token(user_id)       → str   # {sub, exp, type:"access"}
+create_access_token(user_id, role) → str   # {sub, role, type:"access", exp}
 create_refresh_token(user_id)      → str   # {sub, exp, type:"refresh"}
 decode_token(token)                → dict
-get_current_user(credentials, db)  → User  # FastAPI dependency, raises 401
+get_current_user(credentials, db)  → User  # FastAPI dependency; raises 401 on bad token,
+                                           # 403 if account_status != 'active'
+require_admin(user)                → User  # dependency, 403 if role != 'admin'
+require_organiser(user)            → User  # dependency, 403 if role not in ['admin','organiser']
+require_client(user)               → User  # dependency, 403 if role != 'client'
 ```
 
-### After Phase 2 additions
-```python
-create_access_token(user_id, role) → str   # adds "role" claim
-# get_current_user also checks account_status == 'active' → 403 if not
-require_admin(user)                → User  # dependency, 403 if role != admin
-require_organiser(user)            → User  # dependency, 403 if role not in [admin, organiser]
-require_client(user)               → User  # dependency, 403 if role != client
-```
-
-**Ownership helpers** (also in security.py after Phase 2):
+**Ownership helpers** (also in `security.py`):
 ```python
 async def assert_owns_client(client_id, user, db) → Client
 async def assert_owns_event(event_id, user, db)   → Event
@@ -46,9 +40,10 @@ All routers mount under `/api/v1` prefix.
 ### `routers/auth.py` — prefix `/auth`
 | Method | Path | Guard | Notes |
 |--------|------|-------|-------|
-| POST | `/auth/register` | public | Creates organiser; post-Phase1 sets `account_status=pending_approval` |
-| POST | `/auth/login` | public | Returns `{access_token, refresh_token}` |
-| POST | `/auth/refresh` | public | Accepts `{refresh_token}`, returns new token pair |
+| POST | `/auth/register` | public | Creates organiser; sets `account_status=pending_approval` |
+| POST | `/auth/login` | public | Checks account_status; returns `{access_token, refresh_token}` |
+| POST | `/auth/refresh` | public | Accepts `{refresh_token}`, re-checks status, returns new token pair |
+| GET | `/auth/me` | get_current_user | Returns `UserOut` (id, email, role, account_status) |
 
 ### `routers/clients.py` — prefix `/clients`
 | Method | Path | Guard | Scope |
@@ -90,10 +85,10 @@ Vendor directory is **shared** — no organiser scoping on reads.
 | POST | `/outreach/compose` | require_organiser | calls claude_service.compose_outreach_email |
 | POST | `/outreach/send` | require_organiser | sends list via SendGrid |
 | POST | `/outreach/send/{id}` | require_organiser | sends single |
-| POST | `/outreach/follow-up/{id}` | require_organiser | sends follow-up; post-Phase6 saves body to follow_up_bodies |
+| POST | `/outreach/follow-up/{id}` | require_organiser | sends follow-up; appends `{sent_at, subject, body}` to `follow_up_bodies` JSONB |
 | GET | `/outreach/event/{eventId}` | require_organiser | assert_owns_event |
 | GET | `/outreach/{id}` | require_organiser | assert_owns_event (via outreach→event) |
-| GET | `/outreach/{id}/thread` | require_organiser | **NEW Phase 6** — chronological thread |
+| GET | `/outreach/{id}/thread` | require_organiser | chronological thread (outreach_sent + follow_ups + vendor_replies) |
 
 ### `routers/responses.py` — prefix `/responses`
 | Method | Path | Guard | Notes |
@@ -127,16 +122,16 @@ Vendor directory is **shared** — no organiser scoping on reads.
 |--------|------|-------|-------|
 | POST | `/webhook/inbound-email` | **public** | SendGrid Inbound Parse; calls claude_service.parse_vendor_response |
 
-### `routers/admin.py` — **NEW Phase 3** — prefix `/admin`
+### `routers/admin.py` — prefix `/admin`
 | Method | Path | Guard | Notes |
 |--------|------|-------|-------|
 | GET | `/admin/users` | require_admin | all users, filterable by role + account_status |
 | POST | `/admin/users` | require_admin | create any role, status=active immediately |
-| PATCH | `/admin/users/{id}/approve` | require_admin | pending_approval → active |
+| PATCH | `/admin/users/{id}/approve` | require_admin | pending_approval → active; sets approved_by/at |
 | PATCH | `/admin/users/{id}/deactivate` | require_admin | any status → deactivated |
-| PATCH | `/vendors/{id}/kashrus` | require_admin | moved from vendors router |
+| PATCH | `/admin/vendors/{id}/kashrus` | require_admin | sets kashrus_verified_by/at automatically |
 
-### `routers/client_portal.py` — **NEW Phase 5** — prefix `/client-portal`
+### `routers/client_portal.py` — prefix `/client-portal`
 | Method | Path | Guard | Notes |
 |--------|------|-------|-------|
 | GET | `/client-portal/me` | require_client | finds clients record via portal_user_id |
@@ -186,20 +181,21 @@ send_follow_up_email(to_email, to_name, original_subject, original_body, outreac
   {
     "type": "outreach_sent",
     "at": "2026-04-01T10:00:00Z",
-    "from": "organiser@domain.com",
+    "from_email": "organiser@domain.com",
     "subject": "Availability enquiry — Cohen/Levy Wedding",
     "body": "Dear Riverside Hall..."
   },
   {
     "type": "follow_up",
     "at": "2026-04-08T10:00:00Z",
+    "from_email": null,
     "subject": "Following up — Cohen/Levy Wedding",
     "body": "Just checking in..."
   },
   {
     "type": "vendor_reply",
     "at": "2026-04-09T14:22:00Z",
-    "from": "info@riversidehall.com",
+    "from_email": "info@riversidehall.com",
     "body": "Thank you for reaching out...",
     "parsed": {
       "is_available": true,

@@ -48,7 +48,7 @@ Orthodox Jewish wedding organiser platform for NY/NJ communities (Brooklyn, Lake
 │   ├── alembic/
 │   │   └── versions/
 │   │       ├── 001_initial_schema.py   ← all tables + category seed (done)
-│   │       └── 002_roles_and_approval.py  ← roles, approval, threads, scraper cols (TODO)
+│   │       └── 002_roles_and_approval.py  ← roles, approval, threads, scraper cols
 │   └── main.py                      ← FastAPI app, router registration, CORS
 ├── frontend/
 │   └── src/
@@ -120,11 +120,13 @@ npm run dev       # uses VITE_MOCK=true by default
 | Human review queue | Done |
 | Report generation (Claude narrative + PDF) | Done |
 | All frontend pages | Done |
-| **User roles (admin/organiser/client)** | **TODO — Phase 1-5** |
-| **Ownership scoping enforcement** | **TODO — Phase 4** |
-| **Email thread view** | **TODO — Phase 6 + 10** |
+| User roles (admin/organiser/client) | Done — migrations 002, security.py, routers |
+| Ownership scoping enforcement | Done — assert_owns_client/event, 404 pattern |
+| Email thread view | Done — GET /outreach/{id}/thread + ThreadView.jsx |
+| Admin panel (user management) | Done — /admin router + Admin.jsx |
+| Client portal | Done — /client-portal router + ClientPortal.jsx |
+| Agent knowledge files | Done — docs/agents/ |
 | **Vendor scraper** | **TODO — Phase 11** |
-| **Agent knowledge files** | **In progress — Phase 0** |
 
 ---
 

@@ -52,7 +52,7 @@ pending_approval ──(admin approves)──→ active ──(admin deactivates
 
 ---
 
-## JWT Payload (post-Phase 2)
+## JWT Payload
 
 ```json
 {
@@ -160,11 +160,13 @@ async def get_my_profile(user: User = Depends(require_client), db=Depends(get_db
 
 When an organiser (or admin) wants to give a couple portal access:
 1. Create a user via `POST /admin/users` with `role=client`, `email=<couple email>`, `password=<temp>`
-2. The `clients` record gets `portal_user_id = new_user.id`
+   — this returns `{ id, email, ... }` with the new user's `id`
+2. **Manually** set `clients.portal_user_id = new_user.id` via `PUT /clients/{client_id}` (organiser) or direct DB update
+   — **`POST /admin/users` does NOT auto-link to a clients record**
 3. Client logs in → JWT role = `client` → redirected to `/client-portal`
 4. `GET /client-portal/me` finds `clients` record where `portal_user_id = current_user.id`
 
-If `clients.portal_user_id` is null, the couple has no portal access yet (no error, just not set up).
+If `clients.portal_user_id` is null, `GET /client-portal/me` returns 404: `"No client record linked to this account."` — the client sees a prompt to contact their organiser.
 
 ---
 
