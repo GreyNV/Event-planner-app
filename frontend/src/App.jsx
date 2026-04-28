@@ -14,16 +14,20 @@ import OutreachCompose from './pages/OutreachCompose'
 import ReviewQueue from './pages/ReviewQueue'
 import ReportView from './pages/ReportView'
 import VendorImport from './pages/VendorImport'
+import Admin from './pages/Admin'
+import ClientPortal from './pages/ClientPortal'
 
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          {/* Public */}
           <Route path="/login" element={<Login />} />
-          <Route element={<ProtectedRoute />}>
+
+          {/* Organiser routes — admin can also enter (admin may need to preview data) */}
+          <Route element={<ProtectedRoute roles={['organiser', 'admin']} />}>
             <Route element={<Layout />}>
-              <Route path="/" element={<Navigate to="/dashboard" replace />} />
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/clients" element={<Clients />} />
               <Route path="/clients/:id" element={<ClientDetail />} />
@@ -37,6 +41,27 @@ export default function App() {
               <Route path="/reports/:eventId" element={<ReportView />} />
             </Route>
           </Route>
+
+          {/* Admin-only routes */}
+          <Route element={<ProtectedRoute roles={['admin']} />}>
+            <Route element={<Layout />}>
+              <Route path="/admin" element={<Admin />} />
+            </Route>
+          </Route>
+
+          {/* Client-only routes */}
+          <Route element={<ProtectedRoute roles={['client']} />}>
+            <Route element={<Layout />}>
+              <Route path="/client-portal" element={<ClientPortal />} />
+            </Route>
+          </Route>
+
+          {/* Root redirect — ProtectedRoute will redirect to role's home if wrong role */}
+          <Route element={<ProtectedRoute />}>
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          </Route>
+
+          {/* Catch-all */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

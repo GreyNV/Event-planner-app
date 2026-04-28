@@ -46,8 +46,8 @@ export const authApi = {
   },
   login: async () => {
     await delay(500)
-    // Return a fake JWT (payload: { sub: 'usr-0001', exp: far future })
-    const payload = btoa(JSON.stringify({ sub: 'usr-0001', exp: 9999999999, type: 'access' }))
+    // Return a fake JWT — includes role so AuthContext can decode it
+    const payload = btoa(JSON.stringify({ sub: 'usr-0001', role: 'organiser', exp: 9999999999, type: 'access' }))
     const token = `eyJ0eXAiOiJKV1QifQ.${payload}.fakesig`
     return wrap({ access_token: token, refresh_token: 'fake-refresh', token_type: 'bearer' })
   },
@@ -305,6 +305,100 @@ export const selectionsApi = {
   listForEvent: async (eventId) => {
     await delay()
     return wrap(_selections.filter((s) => s.event_id === eventId))
+  },
+}
+
+// ── Thread view ───────────────────────────────────────────────────────────────
+// Extend outreachApi with the thread endpoint mock (mutating the const is fine here)
+outreachApi.thread = async (id) => {
+  await delay()
+  const o = _outreach.find((x) => x.id === id)
+  if (!o) return wrap([])
+  const events = []
+  if (o.email_sent_at) {
+    events.push({ type: 'outreach_sent', at: o.email_sent_at, from_email: 'organiser@example.com', subject: o.email_subject, body: o.email_body })
+  }
+  const replies = _responses.filter((r) => r.outreach_request_id === id)
+  replies.forEach((r) => {
+    events.push({
+      type: 'vendor_reply',
+      at: r.received_at || r.created_at,
+      from_email: r.from_email || 'vendor@example.com',
+      body: r.raw_email_body || r.summary,
+      parsed: {
+        is_available: r.is_available,
+        quoted_price: r.quoted_price,
+        price_type: r.price_type,
+        price_min: r.price_min,
+        price_max: r.price_max,
+        conditions: r.conditions,
+        vendor_notes: r.vendor_notes,
+        parse_confidence: r.parse_confidence || 'medium',
+        needs_human_review: r.needs_human_review ?? false,
+      },
+    })
+  })
+  events.sort((a, b) => new Date(a.at) - new Date(b.at))
+  return wrap(events)
+}
+
+// ── Admin ─────────────────────────────────────────────────────────────────────
+let _users = [
+  { id: 'usr-0001', email: 'organiser@example.com', full_name: 'Demo Organiser', role: 'organiser', account_status: 'active', created_at: '2025-01-01T00:00:00Z' },
+  { id: 'usr-0002', email: 'pending@example.com', full_name: 'Pending User', role: 'organiser', account_status: 'pending_approval', created_at: '2025-06-01T00:00:00Z' },
+]
+
+export const adminApi = {
+  listUsers: async (params = {}) => {
+    await delay()
+    let items = [..._users]
+    if (params.account_status) items = items.filter((u) => u.account_status === params.account_status)
+    if (params.role) items = items.filter((u) => u.role === params.role)
+    return wrap({ items, total: items.length })
+  },
+  createUser: async (data) => {
+    await delay(500)
+    const u = { id: uuid(), account_status: 'active', created_at: now(), ...data }
+    _users.push(u)
+    return wrap(u)
+  },
+  approveUser: async (id) => {
+    await delay()
+    const idx = _users.findIndex((u) => u.id === id)
+    if (idx !== -1) _users[idx] = { ..._users[idx], account_status: 'active', approved_at: now() }
+    return wrap(_users[idx])
+  },
+  deactivateUser: async (id) => {
+    await delay()
+    const idx = _users.findIndex((u) => u.id === id)
+    if (idx !== -1) _users[idx] = { ..._users[idx], account_status: 'deactivated' }
+    return wrap(_users[idx])
+  },
+  updateKashrus: async (id, data) => {
+    await delay()
+    const idx = _vendors.findIndex((v) => v.id === id)
+    if (idx !== -1) _vendors[idx] = { ..._vendors[idx], ...data, kashrus_verified_at: now(), updated_at: now() }
+    return wrap(_vendors[idx])
+  },
+}
+
+// ── Client portal ─────────────────────────────────────────────────────────────
+export const clientPortalApi = {
+  me: async () => {
+    await delay()
+    const client = _clients[0] // mock: first client is the logged-in client
+    const events = _events.filter((e) => e.client_id === client?.id)
+    return wrap({ ...client, events })
+  },
+  updateMe: async (data) => {
+    await delay()
+    if (_clients.length > 0) _clients[0] = { ..._clients[0], ...data, updated_at: now() }
+    const events = _events.filter((e) => e.client_id === _clients[0]?.id)
+    return wrap({ ..._clients[0], events })
+  },
+  reports: async () => {
+    await delay()
+    return wrap([])
   },
 }
 

@@ -88,6 +88,7 @@ const _real = {
     followUp:    (id) => _axios.post(`/outreach/follow-up/${id}`),
     listForEvent:(eventId) => _axios.get(`/outreach/event/${eventId}`),
     get:         (id) => _axios.get(`/outreach/${id}`),
+    thread:      (id) => _axios.get(`/outreach/${id}/thread`),
   },
   responsesApi: {
     listForEvent:(eventId) => _axios.get(`/responses/event/${eventId}`),
@@ -104,20 +105,34 @@ const _real = {
     generate: (eventId) => _axios.post(`/reports/generate/${eventId}`),
     get:      (id) => _axios.get(`/reports/${id}`),
   },
+  adminApi: {
+    listUsers:     (params) => _axios.get('/admin/users', { params }),
+    createUser:    (data)   => _axios.post('/admin/users', data),
+    approveUser:   (id)     => _axios.patch(`/admin/users/${id}/approve`),
+    deactivateUser:(id)     => _axios.patch(`/admin/users/${id}/deactivate`),
+    updateKashrus: (id, data) => _axios.patch(`/admin/vendors/${id}/kashrus`, data),
+  },
+  clientPortalApi: {
+    me:       ()     => _axios.get('/client-portal/me'),
+    updateMe: (data) => _axios.patch('/client-portal/me', data),
+    reports:  ()     => _axios.get('/client-portal/report'),
+  },
 }
 
 // ── Select implementation ─────────────────────────────────────────────────────
 const IS_MOCK = import.meta.env.VITE_MOCK === 'true'
 const _impl = IS_MOCK ? mockModule : _real
 
-export const authApi       = _impl.authApi
-export const clientsApi    = _impl.clientsApi
-export const eventsApi     = _impl.eventsApi
-export const vendorsApi    = _impl.vendorsApi
-export const categoriesApi = _impl.categoriesApi
-export const outreachApi   = _impl.outreachApi
-export const responsesApi  = _impl.responsesApi
-export const selectionsApi = _impl.selectionsApi
-export const reportsApi    = _impl.reportsApi
+export const authApi          = _impl.authApi
+export const clientsApi       = _impl.clientsApi
+export const eventsApi        = _impl.eventsApi
+export const vendorsApi       = _impl.vendorsApi
+export const categoriesApi    = _impl.categoriesApi
+export const outreachApi      = _impl.outreachApi
+export const responsesApi     = _impl.responsesApi
+export const selectionsApi    = _impl.selectionsApi
+export const reportsApi       = _impl.reportsApi
+export const adminApi         = _impl.adminApi
+export const clientPortalApi  = _impl.clientPortalApi
 
 export default _axios
